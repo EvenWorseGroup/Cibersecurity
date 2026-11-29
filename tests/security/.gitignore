@@ -1,0 +1,15 @@
+# Keep local secrets and application state out of the repository.
+*-local.postman_environment.json
+*.local.postman_environment.json
+.env
+.env.*
+*.burp
+*.burpstate
+
+__pycache__/
+*.py[cod]
+# Duplicate private Postman environments, reports, and request state.
+ClinicaLab-*-local.postman_environment.json
+results*.json
+results*.csv
+results*.html

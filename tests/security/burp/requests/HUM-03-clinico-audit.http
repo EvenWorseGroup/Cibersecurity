@@ -1,0 +1,6 @@
+GET /api/admin/auditoria HTTP/1.1
+Host: {{LAB_HOST}}
+Accept: application/json
+Authorization: Bearer {{CLINICO_JWT}}
+Connection: close
+

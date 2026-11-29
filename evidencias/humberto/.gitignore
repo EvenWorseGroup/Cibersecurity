@@ -1,0 +1,7 @@
+# Keep placeholders/templates; keep generated run evidence local until sanitized and approved.
+/execution-logs/*
+!/execution-logs/.gitkeep
+/screenshots/*
+!/screenshots/.gitkeep
+/requests-responses/*
+!/requests-responses/.gitkeep

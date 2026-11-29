@@ -1,0 +1,3 @@
+# Individual raw Burp Repeater request files are in ./requests/.
+# Open tests/security/burp/README.md for the numbered procedure, placeholders, expected status and evidence notes.
+# These files contain no comments in the HTTP payload: copy one complete request file into a Repeater tab.

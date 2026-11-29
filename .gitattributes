@@ -1,0 +1,1 @@
+tests/security/burp/requests/*.http whitespace=cr-at-eol,-blank-at-eof

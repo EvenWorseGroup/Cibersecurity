@@ -1,0 +1,529 @@
+{
+  "info": {
+    "_postman_id": "f2487fc3-1f39-4b0f-852b-76b967050db4",
+    "name": "ClinicaLab — Humberto Security Tests",
+    "description": "Eight authorized, low-volume API security tests. Use only with the coordinator-confirmed laboratory target. Login tokens stay in Postman local variables for the current Collection Runner run; never export populated environments or runner response bodies.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "clinicoUsername",
+      "value": "clinico.demo",
+      "type": "string"
+    },
+    {
+      "key": "adminUsername",
+      "value": "admin.demo",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Setup (run only after target and credentials are confirmed)",
+      "item": [
+        {
+          "name": "Setup — Clinico login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombreUsuario\": \"{{clinicoUsername}}\",\n  \"contrasena\": \"{{clinicoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/login",
+            "description": "Authenticates using the private local environment credentials. The post-response script keeps the Bearer token only in local Postman variables for this Collection Runner run."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Login returns 200', function () { pm.response.to.have.status(200); });",
+                  "const data = pm.response.json();",
+                  "pm.test('Login response has Bearer token fields', function () { pm.expect(data).to.have.property('token').that.is.a('string').and.not.empty; pm.expect(data.tipoToken).to.eql('Bearer'); pm.expect(data.expiraEnUtc).to.be.a('string'); });",
+                  "if (data && data.token) pm.variables.set('clinicoToken', data.token);",
+                  "pm.environment.unset('clinicoPassword');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Setup — Administrador login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombreUsuario\": \"{{adminUsername}}\",\n  \"contrasena\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/login",
+            "description": "Authenticates using the private local environment credentials. The post-response script keeps the Bearer token only in local Postman variables for this Collection Runner run."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Login returns 200', function () { pm.response.to.have.status(200); });",
+                  "const data = pm.response.json();",
+                  "pm.test('Login response has Bearer token fields', function () { pm.expect(data).to.have.property('token').that.is.a('string').and.not.empty; pm.expect(data.tipoToken).to.eql('Bearer'); pm.expect(data.expiraEnUtc).to.be.a('string'); });",
+                  "if (data && data.token) pm.variables.set('adminToken', data.token);",
+                  "pm.environment.unset('adminPassword');"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-01 — Missing Bearer token",
+      "item": [
+        {
+          "name": "Protected patient route without Authorization",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pacientes/1001",
+            "description": "Expected 401 and no protected patient response."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing token returns 401', function () { pm.response.to.have.status(401); });",
+                  "pm.test('No patient fields are returned', function () { const body = pm.response.text(); pm.expect(body).not.to.match(/Paciente Demo|motivoConsulta|\\\"edad\\\"/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-02 — Malformed JWT",
+      "item": [
+        {
+          "name": "Malformed Bearer token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer not.a.valid.jwt"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pacientes/1001",
+            "description": "Expected 401 without JWT validation internals or stack traces."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Malformed token returns 401', function () { pm.response.to.have.status(401); });",
+                  "pm.test('No verbose auth diagnostics or stack trace', function () { const body = pm.response.text(); pm.expect(body).not.to.match(/stack.?trace|exception|IDX[0-9]+|error_description|Jwt:Key/i); const challenge = pm.response.headers.get('WWW-Authenticate') || ''; pm.expect(challenge).not.to.match(/error_description|invalid_token/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-03 — Clinico role denied audit access",
+      "item": [
+        {
+          "name": "Clinico requests administrator audit endpoint",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clinicoToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/auditoria",
+            "description": "Run Setup — Clinico login first. Expected 403 with no audit collection."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Clinico is forbidden from audit endpoint', function () { pm.response.to.have.status(403); });",
+                  "pm.test('No audit data returned', function () { pm.expect(pm.response.text()).not.to.match(/IdCorrelacion|CodigoHttp|\\\"usuario\\\"/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-04 — Patient-level authorization / IDOR",
+      "item": [
+        {
+          "name": "Clinico 1001 requests fictional patient 1002",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clinicoToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pacientes/1002",
+            "description": "Run Setup — Clinico login first. Expected generic 404, with no patient 1002 data."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Foreign patient request returns 404', function () { pm.response.to.have.status(404); });",
+                  "pm.test('No patient 1002 data is disclosed', function () { const body = pm.response.text(); pm.expect(body).not.to.match(/Paciente Demo Dos|Revisión médica ficticia|\\\"edad\\\"/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-05 — Valid administrator access",
+      "item": [
+        {
+          "name": "Administrator reads fictional patient 1002",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pacientes/1002",
+            "description": "Run Setup — Administrador login first. Expected 200 and documented fictional-record schema."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Administrator can read existing patient', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.test('Response matches fictional patient schema', function () { pm.expect(body.id).to.eql(1002); pm.expect(body).to.have.property('nombre').that.is.a('string'); pm.expect(body).to.have.property('edad').that.is.a('number'); pm.expect(body).to.have.property('motivoConsulta').that.is.a('string'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Administrator reads audit endpoint",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/auditoria",
+            "description": "Expected 200 JSON array. Review only sanitized, non-sensitive audit fields."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Administrator can read audit endpoint', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Audit response is a JSON array', function () { pm.expect(pm.response.json()).to.be.an('array'); });",
+                  "pm.test('Audit response contains no token or password property', function () { pm.expect(pm.response.text()).not.to.match(/\\\"(token|password|contrasena|jwtKey)\\\"/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-06 — Input validation",
+      "item": [
+        {
+          "name": "Malformed JSON to login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"nombreUsuario\":",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/login",
+            "description": "Malformed JSON should be rejected with 400; inspect for internal parser diagnostics."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Malformed JSON returns 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('No parser internals leak', function () { pm.expect(pm.response.text()).not.to.match(/stack.?trace|JsonException| at [\\w.]+\\(/i); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing required login fields",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/login",
+            "description": "LoginRequest requires nombreUsuario and contrasena; expected 400."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing required fields returns 400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('No server trace leaks', function () { pm.expect(pm.response.text()).not.to.match(/stack.?trace|exception|\\\\[A-Za-z]:\\\\/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-07 — Information disclosure",
+      "item": [
+        {
+          "name": "Generic failed login response",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nombreUsuario\": \"user.invalid\",\n  \"contrasena\": \"invalid-only\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": "{{baseUrl}}/auth/login",
+            "description": "Uses intentionally invalid fictional input, not an actual password. Expected generic 401. Inspect body and headers for internal diagnostics or echoed input."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid fictional login returns 401', function () { pm.response.to.have.status(401); });",
+                  "pm.test('Response does not expose internal details or echoed fake input', function () { const body = pm.response.text(); pm.expect(body).not.to.match(/invalid-only|user\\.invalid|stack.?trace|SqlException|Jwt:Key|BEGIN PRIVATE KEY|error_description/i); });",
+                  "pm.test('Response does not return a token field', function () { pm.expect(pm.response.text()).not.to.match(/\\\"token\\\"\\s*:/i); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "HUM-08 — Audit / monitoring correlation (coordinate with Ángel)",
+      "item": [
+        {
+          "name": "Create one correlated unauthorized event",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "X-Correlation-ID",
+                "value": "{{correlationId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/pacientes/1001",
+            "description": "One controlled 401. Share the resulting correlation ID with Ángel through an approved channel to inspect the application/host log and alert."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const correlation = pm.variables.replaceIn('{{$guid}}');",
+                  "pm.variables.set('correlationId', correlation);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Controlled request returns 401', function () { pm.response.to.have.status(401); });",
+                  "const id = pm.response.headers.get('X-Correlation-ID');",
+                  "pm.test('Response returns the request GUID', function () { pm.expect(id).to.eql(pm.variables.get('correlationId')); });",
+                  "if (id) pm.variables.set('correlationId', id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Administrator checks audit store for that event",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/auditoria",
+            "description": "This checks API audit-store correlation only. Ángel must separately confirm structured host log and expected alert; API response alone is not proof of monitoring."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Audit query returns 200', function () { pm.response.to.have.status(200); });",
+                  "const events = pm.response.json();",
+                  "const id = pm.variables.get('correlationId');",
+                  "pm.test('Audit collection contains the correlated controlled event', function () { pm.expect(events).to.be.an('array'); pm.expect(events.some(e => e.idCorrelacion === id && e.codigoHttp === 401 && e.ruta === '/api/pacientes/{id}' && !!e.fechaUtc)).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

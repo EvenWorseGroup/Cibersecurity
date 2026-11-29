@@ -1,0 +1,6 @@
+GET /api/pacientes/1001 HTTP/1.1
+Host: {{LAB_HOST}}
+Accept: application/json
+X-Correlation-ID: {{CORRELATION_GUID}}
+Connection: close
+

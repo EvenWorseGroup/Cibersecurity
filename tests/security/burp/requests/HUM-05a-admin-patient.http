@@ -1,0 +1,6 @@
+GET /api/pacientes/1002 HTTP/1.1
+Host: {{LAB_HOST}}
+Accept: application/json
+Authorization: Bearer {{ADMIN_JWT}}
+Connection: close
+

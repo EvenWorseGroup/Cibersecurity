@@ -1,0 +1,26 @@
+name: Security package validation
+
+on:
+  push:
+    paths:
+      - 'tests/security/**'
+      - 'evidencias/humberto/**'
+      - '.github/workflows/security-package-validation.yml'
+  pull_request:
+    paths:
+      - 'tests/security/**'
+      - 'evidencias/humberto/**'
+      - '.github/workflows/security-package-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-powershell-51:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse scripts and smoke-test safe preflight guard
+        shell: powershell
+        run: .\tests\security\validation\Validate-PowerShell.ps1
