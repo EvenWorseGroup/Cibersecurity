@@ -123,6 +123,7 @@ class PackageValidation(unittest.TestCase):
     def test_windows_powershell_validation_workflow_is_documented_not_api_execution(self):
         validator = SECURITY / 'validation' / 'Validate-PowerShell.ps1'
         workflow = ROOT / '.github' / 'workflows' / 'security-package-validation.yml'
+        workflow_text = workflow.read_text()
         self.assertTrue(validator.is_file())
         self.assertTrue(workflow.is_file())
         self.assertIn('ParseFile', validator.read_text())
@@ -133,11 +134,17 @@ class PackageValidation(unittest.TestCase):
         self.assertNotIn('StandardInputEncoding', validator.read_text())
         self.assertIn('Correct confirmation contract OK', validator.read_text())
         self.assertIn('Target confirmation did not match', validator.read_text())
+        self.assertNotIn("[''']https", validator.read_text())
         self.assertIn('loopback', validator.read_text())
         self.assertIn('Embedded Postman JavaScript syntax OK', validator.read_text())
         self.assertIn('windows-2022', workflow.read_text())
         self.assertIn('shell: powershell', workflow.read_text())
         self.assertIn('unittest discover', workflow.read_text())
+        self.assertIn('System.Management.Automation.Language.Parser', workflow_text)
+        self.assertLess(workflow_text.index('Parse every security PowerShell file first'), workflow_text.index('.\\tests\\security\\validation\\Validate-PowerShell.ps1'))
+        self.assertIn('StartLineNumber', workflow_text)
+        self.assertIn('StartColumnNumber', workflow_text)
+        self.assertIn('git diff --check HEAD^ HEAD', workflow_text)
 
     def test_ignore_rules_protect_generated_results_and_secrets(self):
         security_ignore = (SECURITY / '.gitignore').read_text()

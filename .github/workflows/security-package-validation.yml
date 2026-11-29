@@ -21,7 +21,33 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - name: Parse scripts and smoke-test safe preflight guard
+        with:
+          fetch-depth: 2
+      - name: Parse every security PowerShell file first
+        shell: powershell
+        run: |
+          Write-Host "Parser host: Windows PowerShell $($PSVersionTable.PSVersion)"
+          if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
+            throw "Expected Windows PowerShell 5.1, found $($PSVersionTable.PSVersion)."
+          }
+          $files = @(Get-ChildItem -LiteralPath tests/security -Recurse -File |
+            Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') } |
+            Sort-Object FullName)
+          if ($files.Count -eq 0) { throw 'No PowerShell package files were found to parse.' }
+          $failures = New-Object System.Collections.Generic.List[string]
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+            foreach ($parseError in $parseErrors) {
+              $message = '{0}:{1}:{2}: {3}' -f $file.Name, $parseError.Extent.StartLineNumber, $parseError.Extent.StartColumnNumber, $parseError.Message
+              $failures.Add($message)
+              Write-Host $message
+            }
+            if ($parseErrors.Count -eq 0) { Write-Host "PowerShell syntax OK: $($file.Name)" }
+          }
+          if ($failures.Count -gt 0) { throw "PowerShell parser found $($failures.Count) syntax error(s). See filename/line/column details above." }
+      - name: Run package validation and local guard regressions
         shell: powershell
         run: .\tests\security\validation\Validate-PowerShell.ps1
       - name: Validate Postman and Burp package contracts
@@ -29,3 +55,8 @@ jobs:
         run: |
           python -m unittest discover -s tests/security/validation -p test_package.py -v
           if ($LASTEXITCODE -ne 0) { throw "Static Postman/Burp package validation failed with exit code $LASTEXITCODE." }
+      - name: Check pushed diff whitespace
+        shell: powershell
+        run: |
+          git diff --check HEAD^ HEAD
+          if ($LASTEXITCODE -ne 0) { throw "git diff --check failed with exit code $LASTEXITCODE." }

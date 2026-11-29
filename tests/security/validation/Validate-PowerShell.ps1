@@ -67,7 +67,7 @@ $runnerText = Get-Content -LiteralPath $runner -Raw
 foreach ($id in @('HUM-01','HUM-02','HUM-03','HUM-04','HUM-05','HUM-06','HUM-07','HUM-08','HUM-TLS')) {
     if ($runnerText -notmatch [regex]::Escape($id)) { throw "Runner is missing required case $id." }
 }
-if ($runnerText -notmatch '(?m)^exit\s+\$exitCode\s*$' -or $runnerText -notmatch '(?m)\$exitCode\s*=\s*1' -or $runnerText -notmatch '(?m)\$exitCode\s*=\s*2') {
+if (-not $runnerText.Contains('exit $exitCode') -or -not $runnerText.Contains('$exitCode = 1') -or -not $runnerText.Contains('$exitCode = 2')) {
     throw 'Runner exit-code contract is incomplete; expected exit 0 success, 1 executed findings, and 2 blocked/configuration rejection.'
 }
 if ($runnerText -match '(?im)^\s*Write-(?:Host|Error|Output)\b[^\r\n]*(?:\$clinicoPassword|\$adminPassword|\$clinicoToken|\$adminToken)') {
@@ -93,8 +93,16 @@ if (-not (Test-ExpectedGuardResult -ExitCode 2 -Output 'Invalid configuration: u
 }
 Write-Host 'Exit-code classifier regression OK: only exact exit 2 plus HTTPS-guard message passes.'
 
+New-Item -ItemType Directory -Path $tempRoot | Out-Null
+
 function Invoke-RunnerChild {
-    param([string]$BaseUrl, [string]$OutputRoot, [string]$InputText = '', [int]$TimeoutMs = 30000)
+    param(
+        [string]$BaseUrl,
+        [string]$OutputRoot,
+        [string]$InputText = '',
+        [System.Net.Sockets.TcpListener]$StopListenerOnConnect,
+        [int]$TimeoutMs = 30000
+    )
     function ConvertTo-PowerShellLiteral {
         param([string]$Value)
         return "'" + $Value.Replace("'", "''") + "'"
@@ -127,17 +135,28 @@ function Read-Host {
         if (-not $child.Start()) { throw 'Could not start Windows PowerShell child process.' }
         $stdoutTask = $child.StandardOutput.ReadToEndAsync()
         $stderrTask = $child.StandardError.ReadToEndAsync()
-        if (-not $child.WaitForExit($TimeoutMs)) {
-            try { $child.Kill() } catch { }
-            $child.WaitForExit()
-            throw "Runner child process exceeded ${TimeoutMs}ms and was terminated."
+        $networkObserved = $false
+        $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+        while (-not $child.HasExited) {
+            if ($StopListenerOnConnect -and -not $networkObserved -and $StopListenerOnConnect.Pending()) {
+                $accepted = $StopListenerOnConnect.AcceptTcpClient()
+                $accepted.Close()
+                $StopListenerOnConnect.Stop()
+                $networkObserved = $true
+            }
+            if ($child.WaitForExit(50)) { break }
+            if ([DateTime]::UtcNow -ge $deadline) {
+                try { $child.Kill() } catch { }
+                $child.WaitForExit()
+                throw "Runner child process exceeded ${TimeoutMs}ms and was terminated."
+            }
         }
         # Drain async reads after exit so captured streams are complete.
         $child.WaitForExit()
         $end = Get-Date
         $out = $stdoutTask.Result
         $err = $stderrTask.Result
-        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; Text=($out + "`n" + $err); ElapsedMs=[int](($end-$started).TotalMilliseconds) }
+        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; Text=($out + "`n" + $err); ElapsedMs=[int](($end-$started).TotalMilliseconds); NetworkObserved=$networkObserved }
     }
     finally {
         if ($child) { $child.Dispose() }
@@ -181,7 +200,7 @@ try {
 
     # Pin the actual coordinator comparison and verify the exact-value case. This
     # source-level regression avoids advancing into API checks or a mock endpoint.
-    if ($runnerText -notmatch '(?i)\$script:BaseUri\.Scheme\s*-ne\s*[''']https[''']' -or $runnerText -notmatch '(?i)\$confirm\.TrimEnd\(.+?\)\s*-cne\s*\$canonical') {
+    if (-not $runnerText.Contains("`$script:BaseUri.Scheme -ne 'https'") -or -not $runnerText.Contains("`$confirm.TrimEnd('/') -cne `$canonical")) {
         throw 'Runner no longer compares the typed confirmation with the displayed canonical HTTPS target.'
     }
     $canonicalTestTarget = "https://127.0.0.1:$port"
@@ -195,6 +214,31 @@ try {
         throw 'Runner network preflight must remain after successful target confirmation.'
     }
     Write-Host 'Correct confirmation contract OK: exact target comparison passes; runner network preflight remains after confirmation.'
+
+    # With the exact URL supplied, prove the runner gets past confirmation and
+    # reaches the loopback TCP preflight. Close that one connection and stop the
+    # listener so later TLS/API connectivity is reported as a separate failure.
+    $correctOutput = Join-Path $tempRoot 'correct-confirmation-output'
+    $correctTarget = "https://127.0.0.1:$port"
+    $correct = Invoke-RunnerChild -BaseUrl $correctTarget -OutputRoot $correctOutput -InputText $correctTarget -StopListenerOnConnect $listener
+    $correctText = Normalize-ProcessText $correct.Text
+    if (-not $correct.NetworkObserved -or $correct.ExitCode -ne 1 -or $correctText -notmatch '(?i)VALIDATOR_CONFIRMATION_PROMPT_REACHED' -or $correctText -notmatch '(?i)FAIL\s*:\s*[1-9]' -or $correctText -notmatch '(?i)Results:') {
+        throw "Correct-confirmation test did not pass target validation and reach the separate local TLS/connectivity result (exit $($correct.ExitCode)). Output: $correctText"
+    }
+    $runDirectories = @(Get-ChildItem -LiteralPath $correctOutput -Directory -ErrorAction SilentlyContinue)
+    if ($runDirectories.Count -ne 1) { throw 'Correct confirmation did not generate exactly one local result folder.' }
+    foreach ($name in @('results.json','results.csv','results.md')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $runDirectories[0].FullName $name) -PathType Leaf)) {
+            throw "Correct-confirmation connectivity run did not generate $name."
+        }
+    }
+    $correctReport = Get-Content -LiteralPath (Join-Path $runDirectories[0].FullName 'results.json') -Raw | ConvertFrom-Json
+    $tlsOutcome = @($correctReport.tests | Where-Object { $_.testId -eq 'HUM-TLS' })
+    $healthOutcome = @($correctReport.tests | Where-Object { $_.testId -eq 'PREFLIGHT-HTTPS' })
+    if ($tlsOutcome.Count -ne 1 -or $tlsOutcome[0].outcome -ne 'FAIL' -or $healthOutcome.Count -ne 1 -or $healthOutcome[0].outcome -ne 'BLOCKED') {
+        throw 'Local TLS and HTTPS-health connectivity outcomes were not reported separately after correct target confirmation.'
+    }
+    Write-Host 'Correct HTTPS confirmation regression OK: exact target accepted; local TCP preflight observed; later TLS failure reported separately with exit 1 and reports generated.'
 
     # Malformed config must fail clearly and also remain network-free.
     $badOutput = Join-Path $tempRoot 'malformed-output'
