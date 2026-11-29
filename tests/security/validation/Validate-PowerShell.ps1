@@ -104,7 +104,6 @@ function Invoke-RunnerChild {
         [string]$BaseUrl,
         [string]$OutputRoot,
         [string]$InputText = '',
-        [System.Net.Sockets.TcpListener]$StopListenerOnConnect,
         [int]$TimeoutMs = 30000
     )
     function ConvertTo-PowerShellLiteral {
@@ -155,28 +154,19 @@ exit `$runnerExitCode
         if (-not $child.Start()) { throw 'Could not start Windows PowerShell child process.' }
         $stdoutTask = $child.StandardOutput.ReadToEndAsync()
         $stderrTask = $child.StandardError.ReadToEndAsync()
-        $networkObserved = $false
-        $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
-        while (-not $child.HasExited) {
-            if ($StopListenerOnConnect -and -not $networkObserved -and $StopListenerOnConnect.Pending()) {
-                $accepted = $StopListenerOnConnect.AcceptTcpClient()
-                $accepted.Close()
-                $StopListenerOnConnect.Stop()
-                $networkObserved = $true
-            }
-            if ($child.WaitForExit(50)) { break }
-            if ([DateTime]::UtcNow -ge $deadline) {
-                try { $child.Kill() } catch { }
-                $child.WaitForExit()
-                throw "Runner child process exceeded ${TimeoutMs}ms and was terminated."
-            }
+        if (-not $child.WaitForExit($TimeoutMs)) {
+            try { $child.Kill() } catch { }
+            $child.WaitForExit()
+            $timeoutStdout = $stdoutTask.Result
+            $timeoutStderr = $stderrTask.Result
+            throw "Runner child process exceeded ${TimeoutMs}ms and was terminated. stdout=[$timeoutStdout]; stderr=[$timeoutStderr]"
         }
         # Drain async reads after exit so captured streams are complete.
         $child.WaitForExit()
         $end = Get-Date
         $out = $stdoutTask.Result
         $err = $stderrTask.Result
-        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; ElapsedMs=[int](($end-$started).TotalMilliseconds); NetworkObserved=$networkObserved }
+        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; ElapsedMs=[int](($end-$started).TotalMilliseconds) }
     }
     finally {
         if ($child) { $child.Dispose() }
@@ -237,14 +227,15 @@ try {
     Write-Host 'Correct confirmation contract OK: exact target comparison passes; runner network preflight remains after confirmation.'
 
     # With the exact URL supplied, prove the runner gets past confirmation and
-    # reaches the loopback TCP preflight. Close that one connection and stop the
-    # listener so later TLS/API connectivity is reported as a separate failure.
+    # reaches TCP preflight on a now-closed loopback port. This classifies local
+    # connectivity as BLOCKED without opening a TLS handshake or contacting an API.
+    $listener.Stop()
     $correctOutput = Join-Path $tempRoot 'correct-confirmation-output'
     $correctTarget = "https://127.0.0.1:$port"
-    $correct = Invoke-RunnerChild -BaseUrl $correctTarget -OutputRoot $correctOutput -InputText $correctTarget -StopListenerOnConnect $listener
+    $correct = Invoke-RunnerChild -BaseUrl $correctTarget -OutputRoot $correctOutput -InputText $correctTarget
     $correctText = Get-CombinedChildDiagnostic $correct
-    if (-not $correct.NetworkObserved -or $correct.ExitCode -ne 1 -or $correctText -notmatch '(?i)VALIDATOR_CONFIRMATION_PROMPT_REACHED' -or $correctText -notmatch '(?i)FAIL\s*:\s*[1-9]' -or $correctText -notmatch '(?i)Results:') {
-        throw "Correct-confirmation test did not pass target validation and reach the separate local TLS/connectivity result (exit $($correct.ExitCode)). Output: $correctText"
+    if ($correct.ExitCode -ne 2 -or $correctText -notmatch '(?i)VALIDATOR_CONFIRMATION_PROMPT_REACHED' -or $correctText -notmatch '(?i)BLOCKED\s*:\s*[1-9]' -or $correctText -notmatch '(?i)Results:') {
+        throw "Correct-confirmation test did not pass target validation and reach the separate blocked TCP-preflight result (exit $($correct.ExitCode)). stdout=[$($correct.StdOut)]; stderr=[$($correct.StdErr)]"
     }
     $runDirectories = @(Get-ChildItem -LiteralPath $correctOutput -Directory -ErrorAction SilentlyContinue)
     if ($runDirectories.Count -ne 1) { throw 'Correct confirmation did not generate exactly one local result folder.' }
@@ -254,12 +245,12 @@ try {
         }
     }
     $correctReport = Get-Content -LiteralPath (Join-Path $runDirectories[0].FullName 'results.json') -Raw | ConvertFrom-Json
+    $tcpOutcome = @($correctReport.tests | Where-Object { $_.testId -eq 'PREFLIGHT-TCP' })
     $tlsOutcome = @($correctReport.tests | Where-Object { $_.testId -eq 'HUM-TLS' })
-    $healthOutcome = @($correctReport.tests | Where-Object { $_.testId -eq 'PREFLIGHT-HTTPS' })
-    if ($tlsOutcome.Count -ne 1 -or $tlsOutcome[0].outcome -ne 'FAIL' -or $healthOutcome.Count -ne 1 -or $healthOutcome[0].outcome -ne 'BLOCKED') {
-        throw 'Local TLS and HTTPS-health connectivity outcomes were not reported separately after correct target confirmation.'
+    if ($tcpOutcome.Count -ne 1 -or $tcpOutcome[0].outcome -ne 'BLOCKED' -or $tlsOutcome.Count -ne 1 -or $tlsOutcome[0].outcome -ne 'BLOCKED') {
+        throw 'Correct target confirmation did not produce separately recorded TCP-preflight and skipped HUM-TLS BLOCKED outcomes.'
     }
-    Write-Host 'Correct HTTPS confirmation regression OK: exact target accepted; local TCP preflight observed; later TLS failure reported separately with exit 1 and reports generated.'
+    Write-Host 'Correct HTTPS confirmation regression OK: exact target accepted; closed-loopback TCP preflight recorded BLOCKED (exit 2); reports generated without starting TLS or API checks.'
 
     # Malformed config must fail clearly and also remain network-free.
     $badOutput = Join-Path $tempRoot 'malformed-output'

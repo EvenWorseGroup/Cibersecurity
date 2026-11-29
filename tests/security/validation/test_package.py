@@ -139,6 +139,7 @@ class PackageValidation(unittest.TestCase):
         self.assertIn('$ProcessResult.StdErr', validator.read_text())
         self.assertNotIn('StandardInputEncoding', validator.read_text())
         self.assertIn('Correct confirmation contract OK', validator.read_text())
+        self.assertIn('closed-loopback TCP preflight recorded BLOCKED', validator.read_text())
         self.assertIn('Target confirmation did not match', validator.read_text())
         self.assertNotIn("[''']https", validator.read_text())
         self.assertIn('loopback', validator.read_text())
