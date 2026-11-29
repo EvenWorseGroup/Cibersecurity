@@ -78,6 +78,8 @@ class PackageValidation(unittest.TestCase):
         script = (SECURITY / 'Invoke-ClinicaLabSecurityTests.ps1').read_text()
         for marker in ('PSVersionTable', 'Get-DefaultBaseUrl', 'Invoke-TcpPreflight', 'Invoke-TlsCheck', 'HUM-TLS', 'exact target URL', 'AsSecureString', 'results.json', 'results.csv', 'results.md'):
             self.assertIn(marker, script)
+        self.assertIn('tests = $script:Results.ToArray()', script)
+        self.assertNotIn('tests = @($script:Results)', script)
         self.assertNotRegex(script, r'(?i)ServerCertificateCustomValidationCallback|ServerCertificateValidationCallback|SkipCertificateCheck|TrustServerCertificate\s*=\s*true')
         self.assertNotIn('dotnet ', script.lower())
         self.assertIn('Invoke-LabRequest', script)

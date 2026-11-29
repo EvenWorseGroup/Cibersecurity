@@ -178,7 +178,10 @@ function Write-RunReports {
         target = $script:BaseUri.GetLeftPart([UriPartial]::Authority)
         PowerShellVersion = [string]$PSVersionTable.PSVersion
         statusCounts = $counts
-        tests = @($script:Results)
+        # Windows PowerShell 5.1 can throw "Argument types do not match" when
+        # an array subexpression wraps a New-Object List[object]. Convert using
+        # the list API so result generation works on the coordinator's runtime.
+        tests = $script:Results.ToArray()
         sensitiveValuesIncluded = $false
         note = 'Response bodies, passwords, and Bearer tokens are excluded. HUM-08 requires independent monitoring evidence from Ángel.'
     }
