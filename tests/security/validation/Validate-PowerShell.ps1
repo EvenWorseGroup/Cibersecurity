@@ -1,14 +1,17 @@
 [CmdletBinding()]
 param()
 
+Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSVersion.Major -ne 5 -or $PSVersionTable.PSVersion.Minor -ne 1) {
     throw "This validation must run under Windows PowerShell 5.1; found $($PSVersionTable.PSVersion)."
 }
+Write-Host "Validation host: Windows PowerShell $($PSVersionTable.PSVersion) ($([Environment]::OSVersion.VersionString))"
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $runner = Join-Path $root 'tests\security\Invoke-ClinicaLabSecurityTests.ps1'
 $validator = $MyInvocation.MyCommand.Path
+$collection = $null
 
 foreach ($path in @($runner, $validator)) {
     $tokens = $null
@@ -23,31 +26,146 @@ foreach ($path in @($runner, $validator)) {
 
 foreach ($name in @('ClinicaLab-Security.postman_collection.json', 'ClinicaLab-Lab.postman_environment.json', 'ClinicaLab-Remote.postman_environment.json')) {
     $path = Join-Path $root "tests\security\$name"
-    $null = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    $json = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    if ($name -eq 'ClinicaLab-Security.postman_collection.json') { $collection = $json }
     Write-Host "JSON parse OK: $name"
 }
 
-# Smoke only: an HTTP URL must be rejected before TCP, TLS, login, or API requests.
-$tempOutput = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
-$tempStdout = [IO.Path]::GetTempFileName()
-$tempStderr = [IO.Path]::GetTempFileName()
+# Validate every embedded Postman JavaScript event with the Node runtime included
+# on the hosted Windows runner. This is syntax validation only, never API execution.
+$node = Get-Command node -ErrorAction SilentlyContinue
+if (-not $node) { throw 'Node.js was not found on this Windows validation runner; embedded Postman scripts were not syntax-checked.' }
+$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tempRoot | Out-Null
 try {
-    $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') `
-        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$runner`"", '-BaseUrl', 'http://127.0.0.1:1', '-OutputRoot', "`"$tempOutput`"") `
-        -Wait -PassThru -NoNewWindow -RedirectStandardOutput $tempStdout -RedirectStandardError $tempStderr
-    $smokeExitCode = $child.ExitCode
-    $smokeText = ((Get-Content -LiteralPath $tempStdout -Raw) + "`n" + (Get-Content -LiteralPath $tempStderr -Raw))
-    if ($smokeExitCode -ne 2 -or $smokeText -notmatch '(?i)HTTPS base URL') {
-        throw "Runner guard smoke test failed (exit $smokeExitCode)."
+    $scriptIndex = 0
+    foreach ($item in $collection.item) {
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($item)
+        while ($stack.Count -gt 0) {
+            $current = $stack.Pop()
+            $events = if ($current.PSObject.Properties['event']) { @($current.event) } else { @() }
+            foreach ($event in $events) {
+                if ($event.script -and $event.script.exec) {
+                    $scriptIndex++
+                    $jsPath = Join-Path $tempRoot ("postman-{0}.js" -f $scriptIndex)
+                    [IO.File]::WriteAllText($jsPath, (@($event.script.exec) -join "`n"), [System.Text.UTF8Encoding]::new($false))
+                    $nodeOutput = & $node.Source --check $jsPath 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "Embedded Postman script $scriptIndex failed Node syntax validation: $nodeOutput" }
+                }
+            }
+            $children = if ($current.PSObject.Properties['item']) { @($current.item) } else { @() }
+            foreach ($child in $children) { $stack.Push($child) }
+        }
     }
-    if (Test-Path -LiteralPath $tempOutput) {
-        throw 'Runner created output for rejected HTTP input; expected rejection before any API call.'
-    }
-    Write-Host 'Runner guard smoke OK: HTTP input rejected before network/API execution.'
+    if ($scriptIndex -eq 0) { throw 'No embedded Postman scripts were found to validate.' }
+    Write-Host "Embedded Postman JavaScript syntax OK: $scriptIndex script(s)."
 }
-finally {
-    if (Test-Path -LiteralPath $tempOutput) { Remove-Item -LiteralPath $tempOutput -Recurse -Force }
-    Remove-Item -LiteralPath $tempStdout, $tempStderr -Force -ErrorAction SilentlyContinue
+finally { Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue }
+
+$runnerText = Get-Content -LiteralPath $runner -Raw
+foreach ($id in @('HUM-01','HUM-02','HUM-03','HUM-04','HUM-05','HUM-06','HUM-07','HUM-08','HUM-TLS')) {
+    if ($runnerText -notmatch [regex]::Escape($id)) { throw "Runner is missing required case $id." }
+}
+if ($runnerText -notmatch '(?m)^exit\s+\$exitCode\s*$' -or $runnerText -notmatch '(?m)\$exitCode\s*=\s*1' -or $runnerText -notmatch '(?m)\$exitCode\s*=\s*2') {
+    throw 'Runner exit-code contract is incomplete; expected exit 0 success, 1 executed findings, and 2 blocked/configuration rejection.'
+}
+if ($runnerText -match '(?im)^\s*Write-(?:Host|Error|Output)\b[^\r\n]*(?:\$clinicoPassword|\$adminPassword|\$clinicoToken|\$adminToken)') {
+    throw 'Runner appears to write a password or authorization token variable to console output.'
+}
+Write-Host 'Runner contract OK: 0 completed without FAIL/BLOCKED, 1 findings, 2 blocked or rejected before completion; no credential variables sent to console writers.'
+
+function Test-ExpectedGuardResult {
+    param([int]$ExitCode, [string]$Output)
+    return ($ExitCode -eq 2 -and $Output -match '(?i)HTTPS origin only')
+}
+foreach ($code in @(0, 1, 3, 255)) {
+    if (Test-ExpectedGuardResult -ExitCode $code -Output 'Invalid configuration: use an HTTPS origin only.') {
+        throw "Unexpected exit code $code was incorrectly accepted as a successful guard rejection."
+    }
+}
+if (-not (Test-ExpectedGuardResult -ExitCode 2 -Output 'Invalid configuration: use an HTTPS origin only.')) {
+    throw 'The intentional exit-code 2 guard contract is not recognized.'
+}
+Write-Host 'Exit-code classifier regression OK: only exact exit 2 plus HTTPS-guard message passes.'
+
+function Invoke-RunnerChild {
+    param([string]$BaseUrl, [string]$OutputRoot, [string]$InputText = '', [int]$TimeoutMs = 30000)
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $PSHOME 'powershell.exe'
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $runner + '" -BaseUrl "' + $BaseUrl + '" -OutputRoot "' + $OutputRoot + '"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $started = Get-Date
+    $child = $null
+    try {
+        $child = New-Object System.Diagnostics.Process
+        $child.StartInfo = $psi
+        if (-not $child.Start()) { throw 'Could not start Windows PowerShell child process.' }
+        $stdoutTask = $child.StandardOutput.ReadToEndAsync()
+        $stderrTask = $child.StandardError.ReadToEndAsync()
+        if ($InputText) { $child.StandardInput.WriteLine($InputText) }
+        $child.StandardInput.Close()
+        if (-not $child.WaitForExit($TimeoutMs)) {
+            try { $child.Kill() } catch { }
+            $child.WaitForExit()
+            throw "Runner child process exceeded ${TimeoutMs}ms and was terminated."
+        }
+        # Drain async reads after exit so captured streams are complete.
+        $child.WaitForExit()
+        $end = Get-Date
+        $out = $stdoutTask.Result
+        $err = $stderrTask.Result
+        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; Text=($out + "`n" + $err); ElapsedMs=[int](($end-$started).TotalMilliseconds) }
+    }
+    finally {
+        if ($child) { $child.Dispose() }
+    }
 }
 
-Write-Host 'No API endpoint was contacted; this workflow validates syntax and a pre-network safety guard only.'
+# Negative guard regression uses only a loopback listener. If the runner tries
+# HTTP, the listener's pending accept detects it. No external endpoint is used.
+$listener = [System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+$httpOutput = Join-Path $tempRoot 'http-output'
+try {
+    $http = Invoke-RunnerChild -BaseUrl "http://127.0.0.1:$port" -OutputRoot $httpOutput
+    if (-not (Test-ExpectedGuardResult -ExitCode $http.ExitCode -Output $http.Text)) {
+        throw "HTTP guard failed: expected exact exit 2 and HTTPS requirement; got exit $($http.ExitCode). Output: $($http.Text)"
+    }
+    if (Test-Path -LiteralPath $httpOutput) { throw 'HTTP guard created output despite rejecting the target before network execution.' }
+    $deadline = [DateTime]::UtcNow.AddMilliseconds(500)
+    while ([DateTime]::UtcNow -lt $deadline -and -not $listener.Pending()) { Start-Sleep -Milliseconds 25 }
+    if ($listener.Pending()) { throw 'Runner attempted a TCP connection to the loopback HTTP target before rejecting it.' }
+    Write-Host "HTTP guard regression OK: exact exit 2, HTTPS requirement shown, no loopback connection ($($http.ElapsedMs)ms)."
+
+    # A valid HTTPS URL must pass the scheme guard and reach the explicit target
+    # confirmation prompt. A deliberately wrong confirmation stops before network.
+    $httpsOutput = Join-Path $tempRoot 'https-output'
+    $https = Invoke-RunnerChild -BaseUrl "https://127.0.0.1:$port" -OutputRoot $httpsOutput -InputText 'https://wrong.invalid'
+    if ($https.ExitCode -ne 2 -or $https.Text -notmatch '(?i)Selected target: https://127\.0\.0\.1:' -or $https.Text -notmatch '(?i)Target confirmation did not match' -or $https.Text -match '(?i)Invalid configuration: use an HTTPS origin only') {
+        throw "HTTPS URL was rejected by the HTTP-only guard or did not stop at confirmation (exit $($https.ExitCode)): $($https.Text)"
+    }
+    if (Test-Path -LiteralPath $httpsOutput) { throw 'HTTPS confirmation rejection created output before authorization.' }
+    if ($listener.Pending()) { throw 'Runner attempted a TCP connection before exact HTTPS target confirmation.' }
+    Write-Host 'HTTPS scheme regression OK: URL passed the HTTPS-only scheme check and stopped at mismatched confirmation before network.'
+
+    # Malformed config must fail clearly and also remain network-free.
+    $badOutput = Join-Path $tempRoot 'malformed-output'
+    $bad = Invoke-RunnerChild -BaseUrl 'not-a-url' -OutputRoot $badOutput
+    if ($bad.ExitCode -ne 2 -or $bad.Text -notmatch '(?i)Invalid configuration: enter an absolute HTTPS base URL') {
+        throw "Malformed target configuration did not fail clearly (exit $($bad.ExitCode)): $($bad.Text)"
+    }
+    if (Test-Path -LiteralPath $badOutput) { throw 'Malformed target configuration created output before it was validated.' }
+    Write-Host 'Malformed URL regression OK: clear configuration error, exact exit 2, no output.'
+}
+finally {
+    $listener.Stop()
+    Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Write-Host 'No API endpoint was contacted; this workflow validates Windows PowerShell, package assets, and local pre-network safety guards only.'

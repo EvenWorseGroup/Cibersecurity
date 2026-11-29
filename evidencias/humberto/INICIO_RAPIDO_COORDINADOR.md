@@ -11,6 +11,7 @@ Guía práctica para ejecutar y documentar el paquete de pruebas de Humberto con
 - Solicitudes HTTP preparadas para las comprobaciones manuales en Burp Suite Community Repeater.
 - Matriz de ocho pruebas HUM y una prueba adicional, separada, HUM-TLS.
 - Plantillas de resultado, guía del coordinador e instrucciones para coordinar HUM-08 con Ángel.
+- Validación de GitHub Actions para PowerShell 5.1, sintaxis JavaScript de Postman y plantillas Postman/Burp; es validación del paquete y no ejecuta la API.
 
 Humberto preparó los materiales y sus procedimientos. **La coordinación debe ejecutarlos contra el Windows Server real**, recopilar evidencia y reportar los resultados observados. No hay resultados, capturas ni alertas del servidor real incluidos de antemano.
 

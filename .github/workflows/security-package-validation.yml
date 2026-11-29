@@ -24,3 +24,8 @@ jobs:
       - name: Parse scripts and smoke-test safe preflight guard
         shell: powershell
         run: .\tests\security\validation\Validate-PowerShell.ps1
+      - name: Validate Postman and Burp package contracts
+        shell: powershell
+        run: |
+          python -m unittest discover -s tests/security/validation -p test_package.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Static Postman/Burp package validation failed with exit code $LASTEXITCODE." }

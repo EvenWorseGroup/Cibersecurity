@@ -21,9 +21,10 @@ An earlier `dotnet test tests/api/ClinicaSecurityApi.Tests.csproj -c Release` at
 
 ## Windows GitHub Actions validation
 
-- Workflow run `46235607790` on `feature/humbertos` used Windows Server 2022 / Windows PowerShell 5.1. PowerShell parsing succeeded for both package scripts, and JSON parsing succeeded for the Postman collection and both environments.
-- The no-network runner guard smoke check failed because the runner's `catch` block used `Write-Error` while `$ErrorActionPreference` was `Stop`, preventing the intended exit code `2` from being returned. The smoke check used `http://127.0.0.1:1`, which should be rejected before network/API execution; no ClinicaLab API request was performed by the workflow.
-- The runner error path has been adjusted to continue after `Write-Error` and reach its intended exit-code handling. That local fix has not yet been rerun on Windows; CI acceptance remains pending. Do not report the workflow as passing until a new Windows run succeeds.
+- Workflow run `46235607790` on `feature/humbertos` used Windows Server 2022 / Windows PowerShell 5.1. PowerShell parsing succeeded for both package scripts, and JSON parsing succeeded for the Postman collection and both environments. Its guard check failed before the runner's intentional exit code could be asserted because `Write-Error` inherited `$ErrorActionPreference = 'Stop'`.
+- The runner error path was adjusted to continue after `Write-Error`. Follow-up run `46313031183` again parsed both scripts and all three JSON files, and the child runner returned the intended exit code `2`. The validator still failed because its text assertion expected `HTTPS base URL`, while the runner's actual clear rejection text is `HTTPS origin only`. Thus the latest failure is a validator-message mismatch, not an unexpected runner exit.
+- The local correction now checks the exact exit-code/message contract, exercises HTTP against a temporary loopback listener and verifies no connection is pending, verifies HTTPS reaches exact-target confirmation without a connection, checks malformed URL handling, and validates embedded Postman JavaScript. The workflow also runs the static Postman/Burp package suite. **These local edits have not yet been run on GitHub Actions. CI acceptance remains pending; do not report Windows validation as passing until a new workflow run succeeds.**
+- Both workflow runs performed static/package checks and local pre-network guard validation only. Neither contacted the ClinicaLab API; HUM-TLS and HUM-01 through HUM-08 remain NOT TESTED against the real deployment.
 
 ## Coordinator execution status
 

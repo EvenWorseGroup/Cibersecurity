@@ -126,9 +126,12 @@ class PackageValidation(unittest.TestCase):
         self.assertTrue(validator.is_file())
         self.assertTrue(workflow.is_file())
         self.assertIn('ParseFile', validator.read_text())
-        self.assertIn('HTTP input rejected before network/API execution', validator.read_text())
+        self.assertIn('Test-ExpectedGuardResult', validator.read_text())
+        self.assertIn('loopback', validator.read_text())
+        self.assertIn('Embedded Postman JavaScript syntax OK', validator.read_text())
         self.assertIn('windows-2022', workflow.read_text())
         self.assertIn('shell: powershell', workflow.read_text())
+        self.assertIn('unittest discover', workflow.read_text())
 
     def test_ignore_rules_protect_generated_results_and_secrets(self):
         security_ignore = (SECURITY / '.gitignore').read_text()

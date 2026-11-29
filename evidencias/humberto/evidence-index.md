@@ -6,7 +6,7 @@
 | `../../tests/security/ClinicaLab-Lab.postman_environment.json` | Optional local environment template | Blank URL/secrets |
 | `../../tests/security/ClinicaLab-Remote.postman_environment.json` | Coordinator target environment and PowerShell default origin | Initial URL retained; secrets blank |
 | `../../tests/security/Invoke-ClinicaLabSecurityTests.ps1` | One-command Windows PowerShell runner; JSON/CSV/Markdown outputs, separate HUM-TLS | Designed for PS 5.1; runtime unavailable on Mac |
-| `../../tests/security/validation/Validate-PowerShell.ps1` and `../../.github/workflows/security-package-validation.yml` | Windows PowerShell 5.1 parse and no-network smoke validation | Run 46235607790 parsed scripts/JSON but failed the guard exit-code check; runner fix applied locally, rerun pending; no API tests |
+| `../../tests/security/validation/Validate-PowerShell.ps1` and `../../.github/workflows/security-package-validation.yml` | Windows PowerShell 5.1 parse, embedded Postman JavaScript, loopback-only guard regressions, and static Postman/Burp checks | Run 46235607790 failed before intended guard exit; run 46313031183 observed exit 2 but failed on stale text assertion (`HTTPS base URL` vs `HTTPS origin only`). Local correction is pending a new Windows run; neither run tested the API |
 | `../../tests/security/burp/requests/` | Individual raw Repeater requests | Prepared; none sent |
 | `../../tests/security/burp/README.md` | Numbered Repeater instructions and expected inspection/evidence | Prepared |
 | `../../tests/security/test-matrix.md` | Automation/manual/server/Ángel case matrix | All actual target outcomes NOT TESTED |

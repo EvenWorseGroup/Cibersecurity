@@ -24,7 +24,11 @@ For the PowerShell one-command path, the coordinator needs Windows Server 2019 o
 - `Invoke-ClinicaLabSecurityTests.ps1`: primary Windows PowerShell 5.1-oriented runner; no extra modules or SDK.
 - `burp/requests/` and `burp/README.md`: individual raw Repeater requests and numbered manual steps.
 - `validation/test_package.py`: static checks only, not API security tests.
-- `validation/Validate-PowerShell.ps1` and `.github/workflows/security-package-validation.yml`: Windows PowerShell 5.1 parser and no-network guard smoke validation; they do not execute API tests.
+- `validation/Validate-PowerShell.ps1` and `.github/workflows/security-package-validation.yml`: Windows PowerShell 5.1 parser, embedded Postman JavaScript syntax check, strict runner exit-code checks, and loopback-only no-network guard regressions. The workflow also runs `validation/test_package.py` for the Postman/Burp package contract. These checks do not execute API tests.
+
+The hosted workflow uses the Windows 2022 runner's preinstalled Node.js (for embedded JavaScript syntax) and Python (for the package contract suite); these are CI validation dependencies only. The coordinator's one-command PowerShell runner requires neither runtime.
+
+The runner process exit contract is `0` when execution completes without FAIL/BLOCKED outcomes, `1` when tests ran and at least one outcome is FAIL, and `2` when configuration, preflight, or another blocking condition stops completion. In the CI negative HTTP-guard test, exit `2` is accepted only with the specific HTTPS-origin rejection message; exit `0`, `1`, or any other code fails validation.
 - Coordinator procedure: `evidencias/humberto/GUIA_EJECUCION_COORDINADOR.md`.
 - Ángel monitoring handoff: `evidencias/humberto/ANGEL-HUM08-HANDOFF.md`.
 - Per-test return forms: `evidencias/humberto/templates/HUM-TLS.md` and `HUM-01.md` through `HUM-08.md`.
