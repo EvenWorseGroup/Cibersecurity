@@ -27,8 +27,8 @@ def flatten(items):
 class PackageValidation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.collection = json.loads((SECURITY / 'ClinicaLab-Security.postman_collection.json').read_text())
-        cls.environments = [json.loads(p.read_text()) for p in SECURITY.glob('*postman_environment.json')]
+        cls.collection = json.loads((SECURITY / 'ClinicaLab-Security.postman_collection.json').read_text(encoding='utf-8'))
+        cls.environments = [json.loads(p.read_text(encoding='utf-8')) for p in SECURITY.glob('*postman_environment.json')]
         cls.requests = list(flatten(cls.collection['item']))
 
     def test_collection_has_all_eight_hum_groups_and_status_assertions(self):
@@ -66,8 +66,8 @@ class PackageValidation(unittest.TestCase):
 
     def test_remote_address_is_not_embedded_in_requests_or_runner(self):
         serialized = json.dumps(self.collection)
-        script = (SECURITY / 'Invoke-ClinicaLabSecurityTests.ps1').read_text()
-        burp = '\n'.join(p.read_text(errors='replace') for p in (SECURITY / 'burp' / 'requests').glob('*.http'))
+        script = (SECURITY / 'Invoke-ClinicaLabSecurityTests.ps1').read_text(encoding='utf-8')
+        burp = '\n'.join(p.read_text(encoding='utf-8', errors='replace') for p in (SECURITY / 'burp' / 'requests').glob('*.http'))
         default_url = next(v['value'] for env in self.environments if 'Remote' in env['name'] for v in env['values'] if v['key'] == 'baseUrl')
         default_origin = re.sub(r'^https://', '', default_url).rstrip('/')
         self.assertNotIn(default_origin, serialized)
@@ -75,7 +75,7 @@ class PackageValidation(unittest.TestCase):
         self.assertNotIn(default_origin, burp)
 
     def test_powershell_runner_targets_ps51_without_tls_bypass_and_creates_reports(self):
-        script = (SECURITY / 'Invoke-ClinicaLabSecurityTests.ps1').read_text()
+        script = (SECURITY / 'Invoke-ClinicaLabSecurityTests.ps1').read_text(encoding='utf-8')
         for marker in ('PSVersionTable', 'Get-DefaultBaseUrl', 'Invoke-TcpPreflight', 'Invoke-TlsCheck', 'HUM-TLS', 'exact target URL', 'AsSecureString', 'results.json', 'results.csv', 'results.md'):
             self.assertIn(marker, script)
         self.assertIn('tests = $script:Results.ToArray()', script)
@@ -116,39 +116,39 @@ class PackageValidation(unittest.TestCase):
 
     def test_guide_and_scripts_have_no_personal_mac_paths(self):
         for path in [SECURITY / 'Invoke-ClinicaLabSecurityTests.ps1', SECURITY / 'README.md', EVIDENCE / 'GUIA_EJECUCION_COORDINADOR.md']:
-            content = path.read_text()
+            content = path.read_text(encoding='utf-8')
             self.assertNotRegex(content, r'/Users/[^/]+|/opt/homebrew|/private/tmp')
-        guide = (EVIDENCE / 'GUIA_EJECUCION_COORDINADOR.md').read_text()
+        guide = (EVIDENCE / 'GUIA_EJECUCION_COORDINADOR.md').read_text(encoding='utf-8')
         self.assertIn('.\\tests\\security\\Invoke-ClinicaLabSecurityTests.ps1', guide)
         self.assertIn('git switch --track origin/feature/humbertos', guide)
 
     def test_windows_powershell_validation_workflow_is_documented_not_api_execution(self):
         validator = SECURITY / 'validation' / 'Validate-PowerShell.ps1'
         workflow = ROOT / '.github' / 'workflows' / 'security-package-validation.yml'
-        workflow_text = workflow.read_text()
         self.assertTrue(validator.is_file())
         self.assertTrue(workflow.is_file())
-        self.assertIn('ParseFile', validator.read_text())
-        self.assertIn('Test-ExpectedGuardResult', validator.read_text())
-        self.assertIn('Normalize-ProcessText', validator.read_text())
-        self.assertIn('VALIDATOR_CONFIRMATION_PROMPT_REACHED', validator.read_text())
-        self.assertIn('CLINICALAB_VALIDATION_CONFIRMATION', validator.read_text())
-        self.assertIn('$runnerExitCode = `$LASTEXITCODE', validator.read_text())
-        self.assertIn('exit `$runnerExitCode', validator.read_text())
-        self.assertIn('[Console]::Error.WriteLine', validator.read_text())
-        self.assertIn('Get-CombinedChildDiagnostic', validator.read_text())
-        self.assertIn('$ProcessResult.StdOut', validator.read_text())
-        self.assertIn('$ProcessResult.StdErr', validator.read_text())
-        self.assertNotIn('StandardInputEncoding', validator.read_text())
-        self.assertIn('Correct confirmation contract OK', validator.read_text())
-        self.assertIn('closed-loopback TCP preflight recorded BLOCKED', validator.read_text())
-        self.assertIn('Target confirmation did not match', validator.read_text())
-        self.assertNotIn("[''']https", validator.read_text())
-        self.assertIn('loopback', validator.read_text())
-        self.assertIn('Embedded Postman JavaScript syntax OK', validator.read_text())
-        self.assertIn('windows-2022', workflow.read_text())
-        self.assertIn('shell: powershell', workflow.read_text())
-        self.assertIn('unittest discover', workflow.read_text())
+        workflow_text = workflow.read_text(encoding='utf-8')
+        self.assertIn('ParseFile', validator.read_text(encoding='utf-8'))
+        self.assertIn('Test-ExpectedGuardResult', validator.read_text(encoding='utf-8'))
+        self.assertIn('Normalize-ProcessText', validator.read_text(encoding='utf-8'))
+        self.assertIn('VALIDATOR_CONFIRMATION_PROMPT_REACHED', validator.read_text(encoding='utf-8'))
+        self.assertIn('CLINICALAB_VALIDATION_CONFIRMATION', validator.read_text(encoding='utf-8'))
+        self.assertIn('$runnerExitCode = `$LASTEXITCODE', validator.read_text(encoding='utf-8'))
+        self.assertIn('exit `$runnerExitCode', validator.read_text(encoding='utf-8'))
+        self.assertIn('[Console]::Error.WriteLine', validator.read_text(encoding='utf-8'))
+        self.assertIn('Get-CombinedChildDiagnostic', validator.read_text(encoding='utf-8'))
+        self.assertIn('$ProcessResult.StdOut', validator.read_text(encoding='utf-8'))
+        self.assertIn('$ProcessResult.StdErr', validator.read_text(encoding='utf-8'))
+        self.assertNotIn('StandardInputEncoding', validator.read_text(encoding='utf-8'))
+        self.assertIn('Correct confirmation contract OK', validator.read_text(encoding='utf-8'))
+        self.assertIn('closed-loopback TCP preflight recorded BLOCKED', validator.read_text(encoding='utf-8'))
+        self.assertIn('Target confirmation did not match', validator.read_text(encoding='utf-8'))
+        self.assertNotIn("[''']https", validator.read_text(encoding='utf-8'))
+        self.assertIn('loopback', validator.read_text(encoding='utf-8'))
+        self.assertIn('Embedded Postman JavaScript syntax OK', validator.read_text(encoding='utf-8'))
+        self.assertIn('windows-2022', workflow.read_text(encoding='utf-8'))
+        self.assertIn('shell: powershell', workflow.read_text(encoding='utf-8'))
+        self.assertIn('unittest discover', workflow.read_text(encoding='utf-8'))
         self.assertIn('System.Management.Automation.Language.Parser', workflow_text)
         self.assertLess(workflow_text.index('Parse every security PowerShell file first'), workflow_text.index('.\\tests\\security\\validation\\Validate-PowerShell.ps1'))
         self.assertIn('StartLineNumber', workflow_text)
@@ -156,8 +156,8 @@ class PackageValidation(unittest.TestCase):
         self.assertIn('git diff --check HEAD^ HEAD', workflow_text)
 
     def test_ignore_rules_protect_generated_results_and_secrets(self):
-        security_ignore = (SECURITY / '.gitignore').read_text()
-        evidence_ignore = (EVIDENCE / '.gitignore').read_text()
+        security_ignore = (SECURITY / '.gitignore').read_text(encoding='utf-8')
+        evidence_ignore = (EVIDENCE / '.gitignore').read_text(encoding='utf-8')
         self.assertIn('.env', security_ignore)
         for marker in ('/execution-logs/*', '/screenshots/*', '/requests-responses/*'):
             self.assertIn(marker, evidence_ignore)
