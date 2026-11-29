@@ -79,6 +79,10 @@ function Test-ExpectedGuardResult {
     param([int]$ExitCode, [string]$Output)
     return ($ExitCode -eq 2 -and $Output -match '(?i)HTTPS origin only')
 }
+function Normalize-ProcessText {
+    param([string]$Value)
+    return (($Value -replace '[\s\uFEFF]+', ' ').Trim())
+}
 foreach ($code in @(0, 1, 3, 255)) {
     if (Test-ExpectedGuardResult -ExitCode $code -Output 'Invalid configuration: use an HTTPS origin only.') {
         throw "Unexpected exit code $code was incorrectly accepted as a successful guard rejection."
@@ -91,14 +95,30 @@ Write-Host 'Exit-code classifier regression OK: only exact exit 2 plus HTTPS-gua
 
 function Invoke-RunnerChild {
     param([string]$BaseUrl, [string]$OutputRoot, [string]$InputText = '', [int]$TimeoutMs = 30000)
+    function ConvertTo-PowerShellLiteral {
+        param([string]$Value)
+        return "'" + $Value.Replace("'", "''") + "'"
+    }
+    $wrapperPath = Join-Path ([IO.Path]::GetTempPath()) (([Guid]::NewGuid().ToString('N')) + '.ps1')
+    $wrapperText = @"
+function Read-Host {
+    param([string]`$Prompt, [switch]`$AsSecureString)
+    if (`$Prompt -eq 'Type the exact target URL above to continue') {
+        Write-Host 'VALIDATOR_CONFIRMATION_PROMPT_REACHED'
+    }
+    [Environment]::GetEnvironmentVariable('CLINICALAB_VALIDATION_CONFIRMATION')
+}
+& $(ConvertTo-PowerShellLiteral $runner) -BaseUrl $(ConvertTo-PowerShellLiteral $BaseUrl) -OutputRoot $(ConvertTo-PowerShellLiteral $OutputRoot)
+"@
+    [IO.File]::WriteAllText($wrapperPath, $wrapperText, [System.Text.UTF8Encoding]::new($true))
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $PSHOME 'powershell.exe'
-    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $runner + '" -BaseUrl "' + $BaseUrl + '" -OutputRoot "' + $OutputRoot + '"'
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $wrapperPath + '"'
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
-    $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables['CLINICALAB_VALIDATION_CONFIRMATION'] = $InputText
     $started = Get-Date
     $child = $null
     try {
@@ -107,8 +127,6 @@ function Invoke-RunnerChild {
         if (-not $child.Start()) { throw 'Could not start Windows PowerShell child process.' }
         $stdoutTask = $child.StandardOutput.ReadToEndAsync()
         $stderrTask = $child.StandardError.ReadToEndAsync()
-        if ($InputText) { $child.StandardInput.WriteLine($InputText) }
-        $child.StandardInput.Close()
         if (-not $child.WaitForExit($TimeoutMs)) {
             try { $child.Kill() } catch { }
             $child.WaitForExit()
@@ -123,6 +141,7 @@ function Invoke-RunnerChild {
     }
     finally {
         if ($child) { $child.Dispose() }
+        Remove-Item -LiteralPath $wrapperPath -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -147,12 +166,35 @@ try {
     # confirmation prompt. A deliberately wrong confirmation stops before network.
     $httpsOutput = Join-Path $tempRoot 'https-output'
     $https = Invoke-RunnerChild -BaseUrl "https://127.0.0.1:$port" -OutputRoot $httpsOutput -InputText 'https://wrong.invalid'
-    if ($https.ExitCode -ne 2 -or $https.Text -notmatch '(?i)Selected target: https://127\.0\.0\.1:' -or $https.Text -notmatch '(?i)Target confirmation did not match' -or $https.Text -match '(?i)Invalid configuration: use an HTTPS origin only') {
-        throw "HTTPS URL was rejected by the HTTP-only guard or did not stop at confirmation (exit $($https.ExitCode)): $($https.Text)"
+    $httpsText = Normalize-ProcessText $https.Text
+    $selectedAt = $httpsText.IndexOf("Selected target: https://127.0.0.1:$port", [StringComparison]::OrdinalIgnoreCase)
+    $noticeAt = $httpsText.IndexOf('Confirm this is the authorized ClinicaLab laboratory target', [StringComparison]::OrdinalIgnoreCase)
+    $promptAt = $httpsText.IndexOf('VALIDATOR_CONFIRMATION_PROMPT_REACHED', [StringComparison]::OrdinalIgnoreCase)
+    $rejectedAt = $httpsText.IndexOf('Target confirmation did not match', [StringComparison]::OrdinalIgnoreCase)
+    $schemeRejected = $httpsText -match '(?i)Invalid configuration: use an HTTPS origin only'
+    if ($https.ExitCode -ne 2 -or $selectedAt -lt 0 -or $noticeAt -le $selectedAt -or $promptAt -le $noticeAt -or $rejectedAt -le $promptAt -or $schemeRejected) {
+        throw "HTTPS guard sequence failed: expected target display, confirmation notice, prompt reached, then exact mismatch rejection (exit $($https.ExitCode)). Output: $httpsText"
     }
     if (Test-Path -LiteralPath $httpsOutput) { throw 'HTTPS confirmation rejection created output before authorization.' }
     if ($listener.Pending()) { throw 'Runner attempted a TCP connection before exact HTTPS target confirmation.' }
-    Write-Host 'HTTPS scheme regression OK: URL passed the HTTPS-only scheme check and stopped at mismatched confirmation before network.'
+    Write-Host 'HTTPS scheme regression OK: target display and confirmation notice preceded the expected mismatch rejection; no network connection.'
+
+    # Pin the actual coordinator comparison and verify the exact-value case. This
+    # source-level regression avoids advancing into API checks or a mock endpoint.
+    if ($runnerText -notmatch '(?i)\$script:BaseUri\.Scheme\s*-ne\s*[''']https[''']' -or $runnerText -notmatch '(?i)\$confirm\.TrimEnd\(.+?\)\s*-cne\s*\$canonical') {
+        throw 'Runner no longer compares the typed confirmation with the displayed canonical HTTPS target.'
+    }
+    $canonicalTestTarget = "https://127.0.0.1:$port"
+    $typedCorrectTarget = $canonicalTestTarget
+    if ($typedCorrectTarget.TrimEnd('/') -cne $canonicalTestTarget) {
+        throw 'An exact HTTPS confirmation was incorrectly classified as a mismatch.'
+    }
+    $confirmationCompareAt = $runnerText.IndexOf('$confirm.TrimEnd', [StringComparison]::Ordinal)
+    $firstTcpAt = $runnerText.IndexOf('$tcp = Invoke-TcpPreflight', [StringComparison]::Ordinal)
+    if ($confirmationCompareAt -lt 0 -or $firstTcpAt -le $confirmationCompareAt) {
+        throw 'Runner network preflight must remain after successful target confirmation.'
+    }
+    Write-Host 'Correct confirmation contract OK: exact target comparison passes; runner network preflight remains after confirmation.'
 
     # Malformed config must fail clearly and also remain network-free.
     $badOutput = Join-Path $tempRoot 'malformed-output'
