@@ -83,6 +83,10 @@ function Normalize-ProcessText {
     param([string]$Value)
     return (($Value -replace '[\s\uFEFF]+', ' ').Trim())
 }
+function Get-CombinedChildDiagnostic {
+    param([object]$ProcessResult)
+    return (Normalize-ProcessText ($ProcessResult.StdOut + "`n" + $ProcessResult.StdErr))
+}
 foreach ($code in @(0, 1, 3, 255)) {
     if (Test-ExpectedGuardResult -ExitCode $code -Output 'Invalid configuration: use an HTTPS origin only.') {
         throw "Unexpected exit code $code was incorrectly accepted as a successful guard rejection."
@@ -116,8 +120,24 @@ function Read-Host {
     }
     [Environment]::GetEnvironmentVariable('CLINICALAB_VALIDATION_CONFIRMATION')
 }
-& $(ConvertTo-PowerShellLiteral $runner) -BaseUrl $(ConvertTo-PowerShellLiteral $BaseUrl) -OutputRoot $(ConvertTo-PowerShellLiteral $OutputRoot)
+`$global:LASTEXITCODE = 0
+try {
+    & $(ConvertTo-PowerShellLiteral $runner) -BaseUrl $(ConvertTo-PowerShellLiteral $BaseUrl) -OutputRoot $(ConvertTo-PowerShellLiteral $OutputRoot)
+}
+catch {
+    [Console]::Error.WriteLine(`$_.ToString())
+    exit 1
+}
+`$runnerExitCode = `$LASTEXITCODE
+exit `$runnerExitCode
 "@
+    $wrapperTokens = $null
+    $wrapperParseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseInput($wrapperText, [ref]$wrapperTokens, [ref]$wrapperParseErrors)
+    if ($wrapperParseErrors.Count -gt 0) {
+        $wrapperMessages = ($wrapperParseErrors | ForEach-Object { '{0}:{1}: {2}' -f $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.Message }) -join '; '
+        throw "Generated child wrapper failed Windows PowerShell parsing: $wrapperMessages"
+    }
     [IO.File]::WriteAllText($wrapperPath, $wrapperText, [System.Text.UTF8Encoding]::new($true))
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $PSHOME 'powershell.exe'
@@ -156,7 +176,7 @@ function Read-Host {
         $end = Get-Date
         $out = $stdoutTask.Result
         $err = $stderrTask.Result
-        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; Text=($out + "`n" + $err); ElapsedMs=[int](($end-$started).TotalMilliseconds); NetworkObserved=$networkObserved }
+        return [pscustomobject]@{ ExitCode=$child.ExitCode; StdOut=$out; StdErr=$err; ElapsedMs=[int](($end-$started).TotalMilliseconds); NetworkObserved=$networkObserved }
     }
     finally {
         if ($child) { $child.Dispose() }
@@ -172,8 +192,9 @@ $port = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
 $httpOutput = Join-Path $tempRoot 'http-output'
 try {
     $http = Invoke-RunnerChild -BaseUrl "http://127.0.0.1:$port" -OutputRoot $httpOutput
-    if (-not (Test-ExpectedGuardResult -ExitCode $http.ExitCode -Output $http.Text)) {
-        throw "HTTP guard failed: expected exact exit 2 and HTTPS requirement; got exit $($http.ExitCode). Output: $($http.Text)"
+    $httpDiagnostic = Get-CombinedChildDiagnostic $http
+    if (-not (Test-ExpectedGuardResult -ExitCode $http.ExitCode -Output $httpDiagnostic)) {
+        throw "HTTP guard failed: expected exact exit 2 and HTTPS requirement; got exit $($http.ExitCode). stdout=[$($http.StdOut)]; stderr=[$($http.StdErr)]"
     }
     if (Test-Path -LiteralPath $httpOutput) { throw 'HTTP guard created output despite rejecting the target before network execution.' }
     $deadline = [DateTime]::UtcNow.AddMilliseconds(500)
@@ -185,7 +206,7 @@ try {
     # confirmation prompt. A deliberately wrong confirmation stops before network.
     $httpsOutput = Join-Path $tempRoot 'https-output'
     $https = Invoke-RunnerChild -BaseUrl "https://127.0.0.1:$port" -OutputRoot $httpsOutput -InputText 'https://wrong.invalid'
-    $httpsText = Normalize-ProcessText $https.Text
+    $httpsText = Get-CombinedChildDiagnostic $https
     $selectedAt = $httpsText.IndexOf("Selected target: https://127.0.0.1:$port", [StringComparison]::OrdinalIgnoreCase)
     $noticeAt = $httpsText.IndexOf('Confirm this is the authorized ClinicaLab laboratory target', [StringComparison]::OrdinalIgnoreCase)
     $promptAt = $httpsText.IndexOf('VALIDATOR_CONFIRMATION_PROMPT_REACHED', [StringComparison]::OrdinalIgnoreCase)
@@ -221,7 +242,7 @@ try {
     $correctOutput = Join-Path $tempRoot 'correct-confirmation-output'
     $correctTarget = "https://127.0.0.1:$port"
     $correct = Invoke-RunnerChild -BaseUrl $correctTarget -OutputRoot $correctOutput -InputText $correctTarget -StopListenerOnConnect $listener
-    $correctText = Normalize-ProcessText $correct.Text
+    $correctText = Get-CombinedChildDiagnostic $correct
     if (-not $correct.NetworkObserved -or $correct.ExitCode -ne 1 -or $correctText -notmatch '(?i)VALIDATOR_CONFIRMATION_PROMPT_REACHED' -or $correctText -notmatch '(?i)FAIL\s*:\s*[1-9]' -or $correctText -notmatch '(?i)Results:') {
         throw "Correct-confirmation test did not pass target validation and reach the separate local TLS/connectivity result (exit $($correct.ExitCode)). Output: $correctText"
     }
@@ -243,8 +264,9 @@ try {
     # Malformed config must fail clearly and also remain network-free.
     $badOutput = Join-Path $tempRoot 'malformed-output'
     $bad = Invoke-RunnerChild -BaseUrl 'not-a-url' -OutputRoot $badOutput
-    if ($bad.ExitCode -ne 2 -or $bad.Text -notmatch '(?i)Invalid configuration: enter an absolute HTTPS base URL') {
-        throw "Malformed target configuration did not fail clearly (exit $($bad.ExitCode)): $($bad.Text)"
+    $badDiagnostic = Get-CombinedChildDiagnostic $bad
+    if ($bad.ExitCode -ne 2 -or $badDiagnostic -notmatch '(?i)Invalid configuration: enter an absolute HTTPS base URL') {
+        throw "Malformed target configuration did not fail clearly (exit $($bad.ExitCode)). stdout=[$($bad.StdOut)]; stderr=[$($bad.StdErr)]"
     }
     if (Test-Path -LiteralPath $badOutput) { throw 'Malformed target configuration created output before it was validated.' }
     Write-Host 'Malformed URL regression OK: clear configuration error, exact exit 2, no output.'
