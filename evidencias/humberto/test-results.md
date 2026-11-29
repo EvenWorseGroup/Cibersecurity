@@ -19,6 +19,12 @@ Windows PowerShell is not installed on this Mac, so the new Windows PowerShell 5
 
 An earlier `dotnet test tests/api/ClinicaSecurityApi.Tests.csproj -c Release` attempt failed at NuGet restore with `NU1301` because DNS could not resolve `api.nuget.org`. The package no longer changes API source or depends on the Mac local harness; this prior failure is not a result for the coordinator deployment.
 
+## Windows GitHub Actions validation
+
+- Workflow run `46235607790` on `feature/humbertos` used Windows Server 2022 / Windows PowerShell 5.1. PowerShell parsing succeeded for both package scripts, and JSON parsing succeeded for the Postman collection and both environments.
+- The no-network runner guard smoke check failed because the runner's `catch` block used `Write-Error` while `$ErrorActionPreference` was `Stop`, preventing the intended exit code `2` from being returned. The smoke check used `http://127.0.0.1:1`, which should be rejected before network/API execution; no ClinicaLab API request was performed by the workflow.
+- The runner error path has been adjusted to continue after `Write-Error` and reach its intended exit-code handling. That local fix has not yet been rerun on Windows; CI acceptance remains pending. Do not report the workflow as passing until a new Windows run succeeds.
+
 ## Coordinator execution status
 
 | ID | Status | Required next action |

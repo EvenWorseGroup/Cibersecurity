@@ -402,7 +402,7 @@ try {
 catch {
     $safeType = $_.Exception.GetBaseException().GetType().Name
     if ($null -ne $script:BaseUri) { Add-Blocked 'RUNNER' 'Configuration/runtime prerequisite' 'Runner completes safely' "Execution stopped ($safeType). No secret values or response body are recorded." }
-    Write-Error "Runner stopped safely: $($_.Exception.Message)"
+    Write-Error "Runner stopped safely: $($_.Exception.Message)" -ErrorAction Continue
     $exitCode = 2
 }
 finally {
